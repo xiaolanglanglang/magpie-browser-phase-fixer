@@ -272,6 +272,44 @@ function sendAsset(res, body, type, head = false) {
   res.end(head ? undefined : body);
 }
 
+function listenOnce(server, port, host) {
+  return new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.off("listening", onListening);
+      reject(error);
+    };
+    const onListening = () => {
+      server.off("error", onError);
+      resolve();
+    };
+    server.once("error", onError);
+    server.once("listening", onListening);
+    server.listen(port, host);
+  });
+}
+
+async function listenWithRetry(
+  server,
+  port,
+  host,
+  { retryForMs, retryDelayMs },
+) {
+  const deadline = Date.now() + Math.max(0, retryForMs);
+  let delay = Math.max(1, retryDelayMs);
+
+  for (;;) {
+    try {
+      await listenOnce(server, port, host);
+      return;
+    } catch (error) {
+      if (error?.code !== "EADDRINUSE" || Date.now() >= deadline) throw error;
+      const wait = Math.min(delay, Math.max(1, deadline - Date.now()));
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      delay = Math.min(Math.round(delay * 1.5), 2000);
+    }
+  }
+}
+
 export async function startStatsServer({
   port = 3491,
   host = "127.0.0.1",
@@ -279,6 +317,8 @@ export async function startStatsServer({
   statePath,
   publicDir,
   now,
+  retryForMs = 0,
+  retryDelayMs = 500,
 } = {}) {
   if (!publicDir) throw new Error("publicDir is required");
   const tracker = new StatsTracker({ logDir, statePath, now });
@@ -341,19 +381,7 @@ export async function startStatsServer({
     }
   });
 
-  await new Promise((resolve, reject) => {
-    const onError = (error) => {
-      server.off("listening", onListening);
-      reject(error);
-    };
-    const onListening = () => {
-      server.off("error", onError);
-      resolve();
-    };
-    server.once("error", onError);
-    server.once("listening", onListening);
-    server.listen(port, host);
-  });
+  await listenWithRetry(server, port, host, { retryForMs, retryDelayMs });
 
   const address = server.address();
   if (address && typeof address === "object") boundPort = address.port;
