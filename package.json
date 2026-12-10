@@ -1,0 +1,40 @@
+{
+  "name": "magpie-browser-phase",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Magpie gateway middleware for Codex browser-complete message phase",
+  "main": "./stats-page/service.mjs",
+  "keywords": [
+    "magpie",
+    "magpie-page",
+    "magpie-plugin"
+  ],
+  "magpie": {
+    "name": "Browser Phase Fixer",
+    "summary": {
+      "zh": "修复 Codex 的浏览器完成消息，并提供成功改写统计页面。"
+    },
+    "middleware": "browser-phase.middleware.mjs",
+    "page": {
+      "title": "Browser phase stats",
+      "titles": {
+        "zh": "改写统计"
+      },
+      "file": "stats-page/page/index.html",
+      "service": {
+        "port": 3491,
+        "option": "statsPort"
+      }
+    },
+    "options": {
+      "statsPort": 3491
+    }
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
