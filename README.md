@@ -3,8 +3,9 @@
 修复 Codex 通过 magpie 使用第三方模型时，独立的
 `::browser-complete{...}` 消息被标成 `final_answer`、随后直接显示在聊天里的问题。
 
-对应 issue：
-[BigPizzaV3/CodexPlusPlus#3244](https://github.com/BigPizzaV3/CodexPlusPlus/issues/3244)。
+这类消息通常来自浏览器任务结束时返回的完成标记。中间件只识别内容恰好是一条
+独立 `::browser-complete{...}` 的助手消息，把 `phase` 从 `final_answer`
+改为 `commentary`，让 Codex 将其作为浏览器完成状态消费，而不是普通最终回复。
 
 ## 做什么
 
