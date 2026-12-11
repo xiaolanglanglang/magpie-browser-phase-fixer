@@ -1,0 +1,3 @@
+# The snapshot the hook writes where the page reads it.
+stats-page/page/stats.js
+stats-page/page/stats.js.tmp

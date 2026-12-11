@@ -51,18 +51,6 @@ function context() {
   return { protocol: "responses", state: {} };
 }
 
-function captureLogs(fn) {
-  const lines = [];
-  const original = console.log;
-  console.log = (...args) => lines.push(args.join(" "));
-  try {
-    fn();
-  } finally {
-    console.log = original;
-  }
-  return lines;
-}
-
 test("watches the two Responses events that carry message items", () => {
   assert.deepEqual(events, [
     "response.output_item.done",
@@ -161,36 +149,26 @@ test("does not rewrite ordinary final answers", () => {
   assert.equal(event.item.phase, "final_answer");
 });
 
-test("writes one marker for a streamed rewrite", () => {
-  const ctx = context();
-  const lines = captureLogs(() => {
-    onEvent(outputItemDone(message(marker)), ctx);
-    onEvent(responseCompleted([message(marker)]), ctx);
-  });
+test("rewriting is idempotent, so a reply seen twice is still one rewrite", () => {
+  const item = message(marker);
+  assert.equal(rewriteCount(onEvent(outputItemDone(item), context())), 1);
+  assert.equal(rewriteCount(onEvent(outputItemDone(item), context())), 0);
 
-  assert.deepEqual(lines, ["BROWSER_PHASE_REWRITE_OK id=msg_1"]);
-});
-
-test("writes a marker for a non-streamed rewrite", () => {
   const body = {
     id: "resp_1",
     object: "response",
     status: "completed",
     output: [message(marker)],
   };
-
-  const lines = captureLogs(() => {
-    onResponse(body, context());
-  });
-
-  assert.deepEqual(lines, ["BROWSER_PHASE_REWRITE_OK id=msg_1"]);
+  assert.equal(rewriteCount(onResponse(body, context())), 1);
+  assert.equal(rewriteCount(onResponse(body, context())), 0);
 });
 
-test("does not write a marker for an ordinary final answer", () => {
-  const event = outputItemDone(message("Done."));
-  const lines = captureLogs(() => {
-    onEvent(event, context());
-  });
-
-  assert.deepEqual(lines, []);
-});
+function rewriteCount(result) {
+  if (!result) return 0;
+  const output =
+    result.type === "response.completed"
+      ? result.response.output
+      : result.output || [result.item];
+  return output.filter((item) => item.phase === "commentary").length;
+}

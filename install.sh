@@ -12,9 +12,18 @@ if ! command -v magpie >/dev/null 2>&1; then
 fi
 
 mkdir -p "$dest"
-cp "$root/README.md" "$root/package.json" "$root/browser-phase.middleware.mjs" "$dest/"
-mkdir -p "$dest/stats-page"
-cp -R "$root/stats-page/." "$dest/stats-page/"
+cp "$root/README.md" "$root/package.json" \
+  "$root/browser-phase.middleware.mjs" "$root/gateway.hooks.mjs" "$dest/"
+mkdir -p "$dest/lib" "$dest/stats-page/page"
+cp "$root/lib/phase.mjs" "$root/lib/state.mjs" "$dest/lib/"
+cp "$root/stats-page/page/index.html" "$root/stats-page/page/app.js" \
+  "$root/stats-page/page/style.css" "$dest/stats-page/page/"
+
+# The port-based version's service, its log scanner and its redirect page.
+# stats-page/page/stats.js is the snapshot the hook writes and is kept.
+rm -f "$dest/stats-page/service.mjs" "$dest/stats-page/lib/stats.mjs" \
+  "$dest/stats-page/page/boot.js"
+rm -rf "$dest/stats-page/public"
 
 # Remove the old single-file registration, if this machine still has it.
 plugins=$(magpie plugin list --json)

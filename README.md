@@ -47,21 +47,39 @@ phase = "commentary"
 
 统计不是 magpie 内置的业务指标。magpie 的中间件统计页只显示
 `hooks`、`calls`、`avgMicros` 和 `failures`，其中 `calls` 是 hook
-调用次数，不是改写次数。插件页面也没有读取自定义统计的接口，所以这里使用：
+调用次数，不是改写次数；插件页面能读的内置数据也只有用量与供应商，
+没有自定义统计接口。所以这里用插件自己的网关 hook 来数：
 
-1. 中间件在成功改写时输出固定日志标记；
-2. 插件的本地页面服务读取 magpie 的 `app.log` 和 `app.old.log`；
-3. 统计结果持久化到 `~/.config/magpie/browser-phase-stats.json`，
-   因此 magpie 或插件重启后不会清零。
+1. 中间件负责把 `phase` 改成 `commentary`；
+2. `gateway.hooks.mjs` 在回复返回后看到的就是改写后的结果，
+   每次命中只累加 1；
+3. 结果写进页面目录下的 `stats-page/page/stats.js`，
+   页面用 `<script>` 读取并每 3 秒刷新一次。
 
-页面服务监听 `127.0.0.1:3491`，可以在插件选项里通过 `statsPort`
-修改端口。计数从安装这个版本后开始累计；升级前没有日志标记，无法回填历史。
-如果 magpie 不是桌面应用而是通过 `magpie serve` 等方式运行，可能没有
-`app.log`，页面会显示为 0。
+插件页面跑在 `sandbox="allow-scripts"` 的 iframe 里，`connect-src` 是
+`'none'`，所以它不能 `fetch`、开 WebSocket，也不能连本地端口。把快照写成
+同目录的脚本，是沙盒内唯一能持续拿到新数据的办法，也因此不需要额外监听端口。
 
-magpie 热更新时新旧实例会短暂同时运行。如果 `3491` 暂时被旧实例占用，
-插件会在后台重试约 60 秒，不再因此把整个插件标记为加载失败；重试期间
-`gateway middleware` 仍可正常改写浏览器完成消息。
+### 快照格式
+
+`stats.js` 是一行赋值，大小恒定（约 110 字节）：
+
+```js
+globalThis.__BPS__={"v":1,"n":4,"l":1781650000000,"s":"2026-11-27","d":[...]};
+```
+
+- `n` 累计改写次数，`l` 最近一次改写时间（毫秒时间戳），
+  `s` 是 14 个日槽里第一个槽的日期，`d` 是这 14 个槽的每日次数。
+- 不存日期键、不存每条消息的去重记录，所以每次写入的开销固定，
+  不随历史增长；窗口滚动时旧槽位自然被丢掉。
+- 写入先写临时文件再 `rename`，页面轮询不会读到写了一半的文件。
+
+升级时如果 `~/.config/magpie/browser-phase-stats.json` 还在，
+会读取一次它的累计数和最近 14 天的次数作为初始快照；旧的 `seen`
+记录直接丢弃。旧文件本身不会被删除。
+
+计数需要 magpie 的 Bun 插件宿主在运行（正常网关请求会拉起它，打开页面也会
+预热）。`magpie web` 模式下页面首屏是打开瞬间的快照，之后靠轮询更新。
 
 ## 测试
 
@@ -79,8 +97,9 @@ npm test
 
 安装脚本会：
 
-1. 把中间件、`package.json` 和 `README.md` 复制到
-   `~/.config/magpie/plugins/local/browser-phase/`，并复制 `stats-page/`；
+1. 把中间件、hook、`package.json`、`README.md` 和 `lib/` 复制到
+   `~/.config/magpie/plugins/local/browser-phase/`，并复制 `stats-page/page/`；
+   同时清掉旧版本的页面服务、日志扫描和跳转页；
 2. 把该目录作为插件执行 `magpie plugin add`；
 3. 打开 magpie 内置的 `middleware` 插件。
 
@@ -95,16 +114,17 @@ magpie 会在一秒内重新加载中间件，不需要重启 Codex，也不需�
 ```sh
 magpie plugin list
 magpie plugin builtin
-curl http://127.0.0.1:3491/api/stats
+cat ~/.config/magpie/plugins/local/browser-phase/stats-page/page/stats.js
 ```
 
 `middleware` 应显示为 `on`，列表中应出现
 `~/.config/magpie/plugins/local/browser-phase`，其下应显示
-`gateway middleware onEvent, onResponse` 和页面
+`gateway middleware onEvent, onResponse`、网关 hook 和页面
 `改写统计`。打开页面后应显示累计次数；第一次安装时通常为 0。
 
 之后执行一次浏览器任务，独立的 `::browser-complete{...}` 应被 Codex
-当作浏览器完成状态消费，而不是显示成最终回复；统计页的总数应增加 1。
+当作浏览器完成状态消费，而不是显示成最终回复；`stats.js` 里的 `n`
+应增加 1，页面在 3 秒内跟上。
 
 ## 卸载
 
@@ -113,8 +133,8 @@ magpie plugin off browser-phase
 magpie plugin rm browser-phase
 ```
 
-卸载插件不会删除 `~/.config/magpie/browser-phase-stats.json`；如果需要
-清空统计，可手动删除该文件。
+统计快照在插件目录里，随插件一起移除。`~/.config/magpie/browser-phase-stats.json`
+是旧版本留下的文件，不会被删除；如果不需要可以手动删掉。
 
 如果不再需要任何 JS 网关中间件，再执行：
 
