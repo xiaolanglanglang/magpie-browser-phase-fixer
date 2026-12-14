@@ -12,16 +12,28 @@ function rewriteMessage(message) {
   return true;
 }
 
-// A repeated marker without intervening work must not keep the turn alive.
+const DEFAULT_MAX_FOLLOW_UPS = 5;
+
+function canFollowUp(ctx) {
+  const value = ctx && ctx.options && ctx.options.maxFollowUps;
+  const limit = Number.isSafeInteger(value) && value >= 0
+    ? value
+    : DEFAULT_MAX_FOLLOW_UPS;
+  const count = (ctx && ctx.state && ctx.state.consecutiveMarkers) || 0;
+  return count < limit;
+}
+
+// Count only the trailing run in this request, ignoring reasoning between markers.
 export function onRequest(body, ctx) {
   if (!ctx || !ctx.state || (ctx.protocol && ctx.protocol !== "responses")) return;
   const input = body && body.input;
+  ctx.state.consecutiveMarkers = 0;
   if (!Array.isArray(input)) return;
   for (let i = input.length - 1; i >= 0; i--) {
     const item = input[i];
     if (item && item.type === "reasoning") continue;
-    ctx.state.afterBrowserComplete = isStandaloneBrowserComplete(item);
-    break;
+    if (!isStandaloneBrowserComplete(item)) break;
+    ctx.state.consecutiveMarkers += 1;
   }
 }
 
@@ -43,7 +55,7 @@ function rewriteResponse(response, ctx) {
     markerOnly &&
     isStandaloneBrowserComplete(output[output.length - 1]) &&
     (!response.status || response.status === "completed") &&
-    !(ctx && ctx.state && ctx.state.afterBrowserComplete) &&
+    canFollowUp(ctx) &&
     response.end_turn !== false
   ) {
     response.end_turn = false;

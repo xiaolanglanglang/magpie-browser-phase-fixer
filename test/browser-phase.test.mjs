@@ -204,19 +204,68 @@ test("preserves turn decisions for mixed output and unfinished responses", () =>
   }
 });
 
-test("does not request another turn for consecutive markers without new work", () => {
-  const ctx = context();
-  const input = [message(marker, "commentary"), { type: "reasoning" }];
-  onRequest({ input }, ctx);
-  const event = responseCompleted([message(marker)]);
-  onEvent(event, ctx);
-  assert.equal(event.response.output[0].phase, "commentary");
-  assert.equal(event.response.end_turn, undefined);
-  for (const next of [{ type: "function_call_output" }, { type: "message", role: "user" }]) {
-    const fresh = context();
-    onRequest({ input: [...input, next] }, fresh);
+function history(count) {
+  return Array.from({ length: count }, () => [
+    message(marker, "commentary"),
+    { type: "reasoning" },
+  ]).flat();
+}
+
+test("default allows five follow-ups and stops on the sixth marker", () => {
+  const input = [];
+  for (let i = 0; i < 7; i++) {
+    const ctx = context();
+    onRequest({ input }, ctx);
+    const event = responseCompleted([message(marker)]);
+    onEvent(event, ctx);
+    assert.equal(event.response.output[0].phase, "commentary");
+    assert.equal(event.response.end_turn, i < 5 ? false : undefined);
+    input.push({ type: "reasoning" }, ...event.response.output);
+  }
+});
+
+test("custom limits apply to streamed and non-streamed responses", () => {
+  for (const maxFollowUps of [0, 1, 3, 8]) {
+    for (const count of [Math.max(0, maxFollowUps - 1), maxFollowUps]) {
+      const ctx = { ...context(), options: { maxFollowUps } };
+      onRequest({ input: history(count) }, ctx);
+      const event = responseCompleted([message(marker)]);
+      onEvent(event, ctx);
+      const body = { output: [message(marker)], end_turn: true };
+      onResponse(body, ctx);
+      assert.equal(event.response.end_turn, count < maxFollowUps ? false : undefined);
+      assert.equal(body.end_turn, count >= maxFollowUps);
+      assert.equal(body.output[0].phase, "commentary");
+    }
+  }
+});
+
+test("invalid limits fall back to five", () => {
+  for (const maxFollowUps of [-1, 1.5, "3", null, false, Infinity]) {
+    const ctx = { ...context(), options: { maxFollowUps } };
+    for (const count of [4, 5]) {
+      onRequest({ input: history(count) }, ctx);
+      const body = { output: [message(marker)] };
+      onResponse(body, ctx);
+      assert.equal(body.end_turn, count === 4 ? false : undefined);
+    }
+  }
+});
+
+test("new work resets the count without changing request history", () => {
+  for (const next of [
+    message("Done."),
+    { type: "function_call" },
+    { type: "function_call_output" },
+    { type: "message", role: "user" },
+  ]) {
+    const ctx = context();
+    const input = [...history(5), next, ...history(1)];
+    const original = structuredClone(input);
+    onRequest({ input }, ctx);
+    assert.deepEqual(input, original);
     const body = { output: [message(marker)] };
-    onResponse(body, fresh);
+    onResponse(body, ctx);
     assert.equal(body.end_turn, false);
   }
 });

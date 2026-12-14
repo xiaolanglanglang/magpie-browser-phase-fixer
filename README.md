@@ -31,9 +31,24 @@ phase = "commentary"
 `response.end_turn = false`（非流式为顶层 `end_turn`），请支持该字段的 Codex
 继续请求模型。单个 `response.output_item.done` 事件只改消息阶段。
 
-有正文、工具调用或其他输出项时保留原有的结束决定。若请求的 `input` 中最后一个
-非推理项已是完成标记，中间件不再主动请求续写。此保护依赖网关传递请求状态和
-完整历史，无法阻止上游自行返回 `end_turn: false`。续写会消耗额外的模型用量。
+有正文、工具调用或其他输出项时保留原有的结束决定。
+
+## 连续续写上限
+
+默认最多连续自动续写 **5 次**。连续收到第 6 条独立完成标记时，插件仍会改写
+`phase`，但不再设置 `end_turn`。可通过 Magpie 的插件选项调整上限，例如：
+
+```sh
+magpie plugin options browser-phase '{"maxFollowUps": 3}'
+```
+
+`maxFollowUps` 接受非负整数。设为 `0` 只改写消息阶段，设为 `1` 恢复原来的
+单次续写行为。未设置或值无效时使用默认值。可用 `magpie plugin options browser-phase off`
+清除插件选项，恢复默认设置。
+
+插件从请求的 `input` 末尾向前统计连续完成标记，跳过推理项。正文、工具调用或
+用户新消息会重置计数。此保护依赖网关传递请求状态和完整历史，无法阻止上游
+自行返回 `end_turn: false`。续写会消耗额外的模型用量。
 
 ## 统计页面
 
