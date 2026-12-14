@@ -5,6 +5,7 @@ import {
   events,
   isStandaloneBrowserComplete,
   onEvent,
+  onRequest,
   onResponse,
 } from "../browser-phase.middleware.mjs";
 
@@ -113,6 +114,7 @@ test("sets phase commentary in a completed response", () => {
     onEvent(event, context()),
     event,
   );
+  assert.equal(event.response.end_turn, false);
   assert.equal(event.response.output[1].phase, "commentary");
 });
 
@@ -128,6 +130,7 @@ test("sets phase commentary in a non-streamed response", () => {
     onResponse(body, context()),
     body,
   );
+  assert.equal(body.end_turn, false);
   assert.equal(body.output[0].phase, "commentary");
 });
 
@@ -172,3 +175,48 @@ function rewriteCount(result) {
       : result.output || [result.item];
   return output.filter((item) => item.phase === "commentary").length;
 }
+
+test("completed event requests continuation even for an already rewritten item", () => {
+  const item = message(marker);
+  const ctx = context();
+  const done = onEvent(outputItemDone(item), ctx);
+  assert.equal(done.item.end_turn, undefined);
+  const event = responseCompleted([item]);
+  event.response.end_turn = true;
+  assert.equal(onEvent(event, ctx), event);
+  assert.equal(event.response.end_turn, false);
+  assert.equal(onEvent(event, ctx), undefined);
+});
+
+test("preserves turn decisions for mixed output and unfinished responses", () => {
+  for (const other of [message("Done"), { type: "function_call" }, { type: "custom_tool_call" }]) {
+    for (const items of [[other, message(marker)], [message(marker), other]]) {
+      const event = responseCompleted(items);
+      event.response.end_turn = true;
+      onEvent(event, context());
+      assert.equal(event.response.end_turn, true);
+    }
+  }
+  for (const status of ["incomplete", "failed", "cancelled"]) {
+    const body = { status, output: [message(marker)] };
+    onResponse(body, context());
+    assert.equal(body.end_turn, undefined);
+  }
+});
+
+test("does not request another turn for consecutive markers without new work", () => {
+  const ctx = context();
+  const input = [message(marker, "commentary"), { type: "reasoning" }];
+  onRequest({ input }, ctx);
+  const event = responseCompleted([message(marker)]);
+  onEvent(event, ctx);
+  assert.equal(event.response.output[0].phase, "commentary");
+  assert.equal(event.response.end_turn, undefined);
+  for (const next of [{ type: "function_call_output" }, { type: "message", role: "user" }]) {
+    const fresh = context();
+    onRequest({ input: [...input, next] }, fresh);
+    const body = { output: [message(marker)] };
+    onResponse(body, fresh);
+    assert.equal(body.end_turn, false);
+  }
+});

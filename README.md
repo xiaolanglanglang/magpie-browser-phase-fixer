@@ -3,9 +3,8 @@
 修复 Codex 通过 magpie 使用第三方模型时，独立的
 `::browser-complete{...}` 消息被标成 `final_answer`、随后直接显示在聊天里的问题。
 
-这类消息通常来自浏览器任务结束时返回的完成标记。中间件只识别内容恰好是一条
-独立 `::browser-complete{...}` 的助手消息，把 `phase` 从 `final_answer`
-改为 `commentary`，让 Codex 将其作为浏览器完成状态消费，而不是普通最终回复。
+这类消息通常来自浏览器任务结束时返回的完成标记。如果模型只返回完成标记，
+Codex 可能在显示浏览器状态后就结束本轮，没有给出最终答复。
 
 ## 做什么
 
@@ -28,8 +27,13 @@ phase = "commentary"
 - 流式 `response.completed` 的 `response.output`
 - 非流式完整回复的 `output`
 
-不会改动消息正文、普通最终回复、工具调用或其他事件。指令后面还有正文时仍保持
-`final_answer`。
+当完整响应仅含独立完成标记和可选的推理项，并以标记结尾时，中间件还会设置
+`response.end_turn = false`（非流式为顶层 `end_turn`），请支持该字段的 Codex
+继续请求模型。单个 `response.output_item.done` 事件只改消息阶段。
+
+有正文、工具调用或其他输出项时保留原有的结束决定。若请求的 `input` 中最后一个
+非推理项已是完成标记，中间件不再主动请求续写。此保护依赖网关传递请求状态和
+完整历史，无法阻止上游自行返回 `end_turn: false`。续写会消耗额外的模型用量。
 
 ## 统计页面
 
